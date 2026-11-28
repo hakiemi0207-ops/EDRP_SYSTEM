@@ -1,0 +1,275 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EDRP Management System</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090909;color:white;font-family:Arial}
+header{background:#111;padding:20px;text-align:center;border-bottom:2px solid #c9a23c}
+h1,h2,h3{color:#d7b45a}
+main{max-width:1050px;margin:35px auto;padding:15px}
+.panel,.role{background:#171717;border:1px solid #514323;border-radius:12px;padding:22px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:15px}
+.role{cursor:pointer;text-align:left;color:white}
+.role:hover{border-color:#e3bd59;background:#292215}
+button{padding:12px 18px;background:#c9a23c;color:#111;border:0;border-radius:7px;font-weight:bold;cursor:pointer;margin:5px 0}
+input,textarea,select{width:100%;padding:12px;margin:8px 0 15px;background:#090909;color:white;border:1px solid #76643b;border-radius:6px}
+label{color:#d7b45a;font-size:13px}
+.hidden{display:none}
+.muted{color:#aaa}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}
+nav button{flex:1}
+hr{border-color:#514323}
+.notice{background:#282113;padding:12px;border-radius:7px;color:#e5ca85}
+</style>
+</head>
+<body>
+<header>
+<h1>EDRP</h1>
+<p>BLACK GOLD ROLEPLAY MANAGEMENT</p>
+</header>
+<main>
+
+<section id="home">
+<h2>SELECT YOUR ROLE</h2>
+<div class="grid" id="roleList"></div>
+</section>
+
+<section id="auth" class="panel hidden">
+<button onclick="home()">BACK</button>
+<h2 id="selectedRole"></h2>
+<p id="authInfo" class="notice"></p>
+
+<div id="signup">
+<h3>CIVILIAN SIGNUP</h3>
+<form id="signupForm">
+<label>IC Name / Character Name</label>
+<input id="name" required maxlength="80">
+
+<label>Character Age</label>
+<input id="age" type="number" min="18" max="99" required>
+
+<label>Email / Discord contact</label>
+<input id="emailSignup" type="email" required>
+
+<label>Create Password</label>
+<input id="passwordSignup" type="password" minlength="8" required>
+
+<button type="submit">CREATE ACCOUNT</button>
+</form>
+</div>
+
+<hr>
+
+<h3>LOGIN</h3>
+<form id="loginForm">
+<label>Email</label>
+<input id="emailLogin" type="email" required>
+<label>Password</label>
+<input id="passwordLogin" type="password" required>
+<button type="submit">LOGIN</button>
+</form>
+<p id="message" class="muted"></p>
+</section>
+
+<section id="dashboard" class="panel hidden">
+<button onclick="logout()">LOGOUT</button>
+<h2 id="dashTitle"></h2>
+<p id="identity" class="muted"></p>
+<nav id="menu"></nav>
+<div id="content"></div>
+</section>
+
+</main>
+
+<script>
+// ENTER YOUR SUPABASE PROJECT DETAILS HERE
+const SUPABASE_URL="YOUR_SUPABASE_PROJECT_URL";
+const SUPABASE_KEY="YOUR_SUPABASE_PUBLISHABLE_KEY";
+
+const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
+const roles=[
+"Civilian","ORGA","Police","Fire Department",
+"Department of Transportation","Admin","Owner"
+];
+
+let selected="Civilian";
+let currentUser=null;
+let profile=null;
+
+const $=id=>document.getElementById(id);
+
+function safe(v){
+ return String(v??"").replace(/[&<>"']/g,c=>({
+ "&":"&amp;","<":"&lt;",">":"&gt;",
+ '"':"&quot;","'":"&#39;"
+ })[c]);
+}
+
+function home(){
+ $("home").classList.remove("hidden");
+ $("auth").classList.add("hidden");
+ $("dashboard").classList.add("hidden");
+}
+
+function chooseRole(role){
+ selected=role;
+ $("home").classList.add("hidden");
+ $("auth").classList.remove("hidden");
+ $("dashboard").classList.add("hidden");
+ $("selectedRole").textContent=role+" LOGIN";
+ $("signup").classList.toggle("hidden",role!=="Civilian");
+ $("authInfo").textContent=role==="Civilian"
+ ?"Create a civilian account or login."
+ :"Department and staff accounts must be created or authorized by the Owner.";
+ $("message").textContent="";
+}
+
+$("roleList").innerHTML=roles.map(r=>
+ `<button class="role" onclick="chooseRole('${r}')">
+ <h3>${r}</h3><p>Open ${r} interface</p></button>`
+).join("");
+
+$("signupForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+
+ const {data,error}=await db.auth.signUp({
+ email:$("emailSignup").value.trim(),
+ password:$("passwordSignup").value,
+ options:{data:{
+  ic_name:$("name").value.trim(),
+  ic_age:Number($("age").value),
+  discord_name:$("emailSignup").value.trim()
+ }}
+ });
+
+ $("message").textContent=error?error.message:
+ "Account created. Check your email if confirmation is enabled, then login.";
+});
+
+$("loginForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+
+ const {data,error}=await db.auth.signInWithPassword({
+ email:$("emailLogin").value.trim(),
+ password:$("passwordLogin").value
+ });
+
+ if(error){$("message").textContent=error.message;return}
+ await loadDashboard();
+});
+
+async function loadDashboard(){
+ const {data:{user}}=await db.auth.getUser();
+ if(!user)return;
+ currentUser=user;
+
+ const {data:p,error}=await db.from("profiles")
+ .select("*").eq("id",user.id).maybeSingle();
+
+ if(error){$("message").textContent=error.message;return}
+ profile=p;
+
+ const {data:rows,error:roleError}=await db.from("user_roles")
+ .select("roles(role_name)").eq("user_id",user.id);
+
+ if(roleError){$("message").textContent=roleError.message;return}
+
+ const assigned=(rows||[]).map(x=>x.roles?.role_name).filter(Boolean);
+ const actual=roles.find(r=>assigned.includes(r))||"Civilian";
+
+ if(selected!==actual){
+  await db.auth.signOut();
+  $("message").textContent="Your account does not have access to "+selected+".";
+  return;
+ }
+
+ $("home").classList.add("hidden");
+ $("auth").classList.add("hidden");
+ $("dashboard").classList.remove("hidden");
+
+ $("dashTitle").textContent=actual+" DASHBOARD";
+ $("identity").textContent=(p?.ic_name||user.email)+" | "+actual;
+
+ showMenu(actual);
+}
+
+function showMenu(role){
+ const menus={
+ Civilian:["Information","Whitelist","Warning","Billing","Bank"],
+ ORGA:["Organization","Crew Management"],
+ Police:["Officer Information","SOP","Pangkat","No Badan","MDT","Warrant","Saman"],
+ "Fire Department":["Officer Information","SOP","Pangkat","No Badan","MDT","Healing Billing"],
+ "Department of Transportation":["Officer Information","SOP","Pangkat","No Badan","MDT","Service Billing"],
+ Admin:["Staff Information","Create Role","Permission","Ban Update","Warning Update"],
+ Owner:["Owner Dashboard","Staff Management","All Access","Audit Log","System Settings"]
+ };
+
+ $("menu").innerHTML=menus[role].map(item=>
+ `<button onclick="openPage('${item}')">${item}</button>`
+ ).join("");
+
+ openPage(menus[role][0]);
+}
+
+async function openPage(page){
+ const c=$("content");
+
+ if(page==="Information"){
+  c.innerHTML=`
+  <h3>CIVILIAN INFORMATION</h3>
+  <p>Name IC: ${safe(profile?.ic_name)}</p>
+  <p>Umur IC: ${safe(profile?.ic_age)}</p>
+  <p>Email: ${safe(currentUser.email)}</p>
+  <p>Job Whitelist: Pending approval</p>`;
+  return;
+ }
+
+ const descriptions={
+ "Whitelist":"Civilian job whitelist status.",
+ "Warning":"Civilian warning and blacklist records.",
+ "Billing":"Civilian billing and payment records.",
+ "Bank":"Bank balance and transaction history.",
+ "Organization":"Organization information. Admin creates organizations.",
+ "Crew Management":"Only the assigned organization leader can add or remove crew.",
+ "Officer Information":"Department officer profile.",
+ "SOP":"Department standard operating procedures.",
+ "Pangkat":"Department rank information.",
+ "No Badan":"Officer badge number.",
+ "MDT":"Department management tablet.",
+ "Warrant":"Police warrant records.",
+ "Saman":"Police civilian fines.",
+ "Healing Billing":"Fire Department healing charges.",
+ "Service Billing":"DOT service charges.",
+ "Staff Information":"Staff information and access.",
+ "Create Role":"Admin role creation with Owner-authorized permissions.",
+ "Permission":"Role permission management.",
+ "Ban Update":"Ban and unban management.",
+ "Warning Update":"Player warning management.",
+ "Owner Dashboard":"Full system overview.",
+ "Staff Management":"Owner-only staff account management.",
+ "All Access":"Owner system access.",
+ "Audit Log":"Record of system activities.",
+ "System Settings":"EDRP system settings."
+ };
+
+ c.innerHTML=`<h3>${safe(page)}</h3>
+ <div class="notice">${safe(descriptions[page]||"Module information")}</div>
+ <p class="muted">Database operations for this module must be enabled through secured server-side functions.</p>`;
+}
+
+async function logout(){
+ await db.auth.signOut();
+ currentUser=null;
+ profile=null;
+ home();
+}
+
+</script>
+</body>
+</html>
